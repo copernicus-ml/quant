@@ -1,8 +1,11 @@
 from dataclasses import dataclass
+from typing import cast
 
+import numpy as np
 import pandas as pd
 from qlib.contrib.data.handler import Alpha158
 from qlib.data.dataset import DatasetH
+from qlib.data.dataset.handler import DataHandlerLP
 
 from config.config import get_configs
 from data.provider import trading_days
@@ -57,28 +60,21 @@ def build_train_dataset():
     train_end = pd.Timestamp(configs.data.segments.train[1])
     valid_start = pd.Timestamp(configs.data.segments.valid[0])
     valid_end = pd.Timestamp(configs.data.segments.valid[1])
-    test_start = pd.Timestamp(configs.data.segments.test[0])
-    test_end = pd.Timestamp(configs.data.segments.test[1])
     as_of = pd.Timestamp(configs.data.as_of)
     if train_end >= valid_start:
         raise ValueError(
             "train and validate datasets should be strictly separated",
             f"train end: {train_end}, validate start: {valid_start}",
         )
-    if valid_end >= test_start:
-        raise ValueError(
-            "validate and test datasets should be strictly separated",
-            f"validate end: {valid_end}, test start: {test_start}",
-        )
-    if test_end >= as_of:
+    if valid_end >= as_of:
         raise ValueError(
             "test end date should be before the as_of date",
-            f"test end: {test_end}, as of: {as_of}",
+            f"test end: {valid_end}, as of: {as_of}",
         )
     # build dataset: train | valid | test
     spec = build_feature_spec()
     segments = {}
-    for name in ("train", "valid", "test"):
+    for name in ("train", "valid"):
         start, end = configs.data.segments[name]
         days = trading_days(start, end)
         offset = spec.label_end_offset
@@ -91,6 +87,25 @@ def build_train_dataset():
         )
 
     handler = make_handler(
-        spec, segments["train"][0], segments["test"][1], training=True
+        spec, segments["train"][0], segments["valid"][1], training=True
     )
     return DatasetH(handler=handler, segments=segments)
+
+
+def feature_frame(dataset: DatasetH, segment: str) -> pd.DataFrame:
+    data_key = (
+        DataHandlerLP.DK_L if segment in ["train", "valid"] else DataHandlerLP.DK_I
+    )
+    frame = dataset.prepare(segment, col_set="feature", data_key=data_key)
+    frame = cast(pd.DataFrame, frame)
+    if frame.empty:
+        raise ValueError(f"{segment} is empty")
+    if not frame.index.is_unique:
+        raise ValueError("found duplicated dates/symbols")
+    if not frame.columns.is_unique:
+        raise ValueError("found duplicated columns")
+    if np.isinf(frame.to_numpy()).any():
+        raise ValueError("inf value(s) detected in dataframe")
+    if frame.isna().all(axis=1).any():
+        raise ValueError("feature with all NA data detected")
+    return frame

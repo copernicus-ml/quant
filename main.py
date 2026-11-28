@@ -1,15 +1,12 @@
 import logging
 
-from data import build_feature_spec, initialize
-from data.dataset import build_train_dataset
+from workflow import run_train
 
 logging.basicConfig(level=logging.INFO)
 
 
 def main():
-    initialize()
-    ds = build_train_dataset()
-    print(ds)
+    run_train()
 
 
 if __name__ == "__main__":

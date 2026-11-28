@@ -225,3 +225,4 @@ data/store/
 .DS_Store
 .vscode/
 copernicus/
+artifacts/

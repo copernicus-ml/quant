@@ -33,15 +33,12 @@ class ConfigTracking:
 class ConfigSegments:
     train: tuple[str, str]
     valid: tuple[str, str]
-    test: tuple[str, str]
 
     def __getitem__(self, key: str):
         if key == "train":
             return self.train
         if key == "valid":
             return self.valid
-        if key == "test":
-            return self.test
         raise KeyError(f"invalid key: {key}")
 
 
@@ -58,7 +55,7 @@ class ConfigData:
 @dataclass
 class ConfigModel:
     loss: str
-    num_boost_rounds: int
+    num_boost_round: int
     early_stopping_rounds: int
     learning_rate: float
     num_leaves: int

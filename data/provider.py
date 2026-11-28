@@ -5,7 +5,6 @@ import pandas as pd
 import qlib
 from qlib.config import REG_US
 from qlib.data import D
-from qlib.workflow import R
 
 from config import get_configs
 
@@ -21,10 +20,6 @@ def initialize() -> None:
     if not provider.is_dir():
         raise FileNotFoundError(f"qlib data does not exist in: {path}")
     qlib.init(provider_uri=str(provider), region=REG_US)
-
-    tracking_uri = Path(configs.tracking.uri).resolve()
-    tracking_uri.mkdir(parents=True, exist_ok=True)
-    R.set_uri(tracking_uri.as_uri())
 
 
 def calendar() -> pd.DatetimeIndex:

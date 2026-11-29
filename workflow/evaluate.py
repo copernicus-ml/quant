@@ -2,6 +2,7 @@ from typing import cast
 
 import pandas as pd
 from qlib.contrib.eva.alpha import calc_ic
+from qlib.data import D
 from qlib.data.dataset import DataHandlerLP, DatasetH
 
 from config import get_configs
@@ -16,7 +17,7 @@ from data import (
 
 from .records import load_training
 
-TOP_K = 10
+TOP_K = 3  # buy top k stocks
 ENTRY_OFFSET = 1
 EXIT_OFFSET = 6
 HOLDING_DAYS = EXIT_OFFSET - ENTRY_OFFSET
@@ -75,7 +76,7 @@ def run_evaluate(
 
     # get prediction
     scores = model.predict(dataset, segment="test").rename("score").dropna()
-    scores = cast(pd.DataFrame, scores)
+    scores = cast(pd.Series, scores)
     if scores.empty:
         raise ValueError("no usable evaluation scores")
     labels = dataset.prepare("test", col_set="label", data_key=DataHandlerLP.DK_I)
@@ -85,7 +86,147 @@ def run_evaluate(
     # calculate ic and rank_ic
     ic, rank_ic = calc_ic(pairs["score"], pairs["label"])
     signal_metrics = pd.concat([ic.rename("ic"), rank_ic.rename("rack_ic")], axis=1)
+    report, trades = _backtest(
+        scores, days, initial_cash=initial_cash, buy_cost=buy_cost, sell_cost=sell_cost
+    )
+    print(report.tail(50))
 
 
-def _back_test():
-    pass
+def _backtest(
+    scores: pd.Series,
+    days: pd.DatetimeIndex,
+    *,
+    initial_cash: float,
+    buy_cost: float,
+    sell_cost: float,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    selected = {
+        date: group.droplevel("datetime").nlargest(TOP_K)
+        for date, group in scores.sort_index().groupby(level="datetime")
+    }
+
+    entries = {}
+    symbols = set()  # get selected symbols
+    for i, signal_date in enumerate(days[:-EXIT_OFFSET]):
+        picks = selected.get(signal_date)
+        if picks is None or len(picks) < TOP_K:
+            raise ValueError(f"fewer than {TOP_K} scores on {signal_date.date()}")
+        entry_date = days[i + ENTRY_OFFSET]
+        exit_date = days[i + EXIT_OFFSET]
+        entries[entry_date] = (signal_date, exit_date, picks)
+        symbols.update(picks.index)
+
+    # get open prices with selected symbols only
+    instruments = sorted(symbols)
+    opens = (
+        D.features(
+            instruments,
+            ["$open"],
+            start_time=days[ENTRY_OFFSET].date().isoformat(),
+            end_time=days[-1].date().isoformat(),
+            freq="day",
+        )["$open"]
+        .unstack("instrument")
+        .reindex(index=days, columns=instruments)
+    )
+
+    # run backtest
+    cash = initial_cash
+    positions: dict[pd.Timestamp, tuple[pd.Timestamp, pd.Series]] = {}
+    daily_rows = []
+    trades = []
+    for date in days[ENTRY_OFFSET:]:
+        day_cost = 0.0
+        expiring = positions.pop(date, None)
+
+        if expiring is not None:
+            signal_date, shares = expiring
+            prices = _open_prices(opens, date, shares.index)
+            notional = float(cast(float, shares.dot(prices)))
+            fee = notional * sell_cost
+            cash += notional - fee
+            day_cost += fee
+            trades.extend(
+                _trade_rows(date, signal_date, "sell", shares, prices, sell_cost)
+            )
+
+        market_value = sum(
+            float(cast(float, shares.dot(_open_prices(opens, date, shares.index))))
+            for _, shares in positions.values()
+        )
+
+        entry = entries.get(date)
+        if entry is not None:
+            signal_date, exit_date, picks = entry
+            equity = cash + market_value
+            budget = min(cash, equity / HOLDING_DAYS)
+            if budget > 0:
+                prices = _open_prices(opens, date, picks.index)
+                notional = budget / (1 + buy_cost)
+                shares = (notional / TOP_K) / prices
+                fee = notional * buy_cost
+
+                cash -= budget
+                market_value += notional
+                day_cost += fee
+                positions[exit_date] = (signal_date, shares)
+                trades.extend(
+                    _trade_rows(date, signal_date, "buy", shares, prices, buy_cost)
+                )
+
+        daily_rows.append(
+            {
+                "date": date,
+                "cash": cash,
+                "market_value": market_value,
+                "equity": cash + market_value,
+                "transaction_cost": day_cost,
+            }
+        )
+    report = pd.DataFrame(daily_rows).set_index("date")
+    previous_equity = report["equity"].shift(1, fill_value=initial_cash)
+    report["net_return"] = report["equity"] / previous_equity - 1
+    report["nav"] = report["equity"] / initial_cash
+
+    peak_nav = report["nav"].cummax().clip(lower=1)
+    report["drawdown"] = report["nav"] / peak_nav - 1
+    trades_df = pd.DataFrame(trades)
+    return report, trades_df
+
+
+def _open_prices(
+    opens: pd.DataFrame, date: pd.Timestamp, instruments: pd.Index
+) -> pd.Series:
+    prices = cast(pd.Series, opens.loc[date, instruments.to_list()])
+    invalid = prices.isna() | prices.le(0)
+    if invalid.any():
+        symbols = ", ".join(prices.index[invalid])
+        raise ValueError(f"Missing or invalid $open on {date.date()}: {symbols}")
+    return prices
+
+
+def _trade_rows(
+    date: pd.Timestamp,
+    singal_date: pd.Timestamp,
+    side: str,
+    shares: pd.Series,
+    prices: pd.Series,
+    fee_rate: float,
+):
+    rows = []
+    for symbol, quantity in shares.items():
+        price = prices.at[symbol]
+        notional = quantity * price
+        rows.append(
+            {
+                "date": date,
+                "signal_date": singal_date,
+                "instrument": symbol,
+                "side": side,
+                "quantity": quantity,
+                "price": price,
+                "notional": notional,
+                "cost": notional * fee_rate,
+            }
+        )
+    return rows

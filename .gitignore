@@ -226,3 +226,4 @@ data/store/
 .vscode/
 copernicus/
 artifacts/
+temp.py

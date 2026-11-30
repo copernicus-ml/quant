@@ -1,6 +1,6 @@
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from uuid import uuid4
 
 import joblib
 
@@ -12,7 +12,7 @@ def save_training(model, config, metadata, *, evaluations) -> str:
     experiment_dir = Path(tracking.uri) / tracking.experiment
     experiment_dir.mkdir(parents=True, exist_ok=True)
 
-    run_id = uuid4().hex
+    run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     with TemporaryDirectory(dir=experiment_dir) as temp_dir:
         pending = Path(temp_dir) / run_id
         pending.mkdir()

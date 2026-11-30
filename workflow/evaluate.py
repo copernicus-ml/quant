@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from typing import cast
 
 import pandas as pd
@@ -26,7 +28,7 @@ TRADING_DAYS_PER_YEAR = 252  # approx
 
 def run_evaluate(
     run_id: str, *, initial_cash: float = 1_000.0, buy_cost: float, sell_cost: float
-):
+) -> dict:
     if not initial_cash > 0 or not (0 <= buy_cost < 1 and 0 <= sell_cost < 1):
         raise ValueError("invalid initial cash or transaction cost")
     configs = get_configs()
@@ -89,7 +91,46 @@ def run_evaluate(
     report, trades = _backtest(
         scores, days, initial_cash=initial_cash, buy_cost=buy_cost, sell_cost=sell_cost
     )
-    print(report.tail(50))
+    ending_nav = float(report["nav"].iloc[-1])
+    summary = {
+        "mean_ic": float(ic.mean()),
+        "mean_rank_ic": float(rank_ic.mean()),
+        "total_return": ending_nav - 1,
+        "anualized_return": ending_nav ** (TRADING_DAYS_PER_YEAR / len(report)) - 1,
+        "anualized_volatility": float(
+            report["net_return"].std() * TRADING_DAYS_PER_YEAR**0.5
+        ),
+        "max_drawdown": float(report["drawdown"].min()),
+        "total_transaction_cost": float(report["transaction_cost"].sum()),
+    }
+    result = {
+        "training_run_id": run_id,
+        "requested_test_segment": (test_start, test_end),
+        "signal_segment": (signal_start, signal_end),
+        "backtest_segment": (days[ENTRY_OFFSET].date().isoformat(), date_end),
+        "strategy": {
+            "top_k": TOP_K,
+            "entry_offset": ENTRY_OFFSET,
+            "exit_offset": EXIT_OFFSET,
+            "initial_cash": initial_cash,
+            "buy_cost": buy_cost,
+            "sell_cost": sell_cost,
+        },
+        "summary": summary,
+    }
+
+    output_dir = Path(configs.tracking.uri) / experiment / run_id
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # save csv files
+    signal_metrics.to_csv(output_dir / "signal_metrics.csv")
+    report.to_csv(output_dir / "report.csv")
+    trades.to_csv(output_dir / "trades.csv", index=False)
+
+    with open(output_dir / "result.json", "w+") as f:
+        json.dump(result, f, indent=2)
+
+    return result
 
 
 def _backtest(

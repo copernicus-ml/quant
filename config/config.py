@@ -56,6 +56,13 @@ class ConfigData:
 
 
 @dataclass
+class ConfigBacktest:
+    top_k: int
+    entry_offset: int
+    exit_offset: int
+
+
+@dataclass
 class ConfigModel:
     loss: str
     num_boost_round: int
@@ -73,20 +80,13 @@ class ConfigModel:
 
 
 @dataclass
-class ConfigPrediction:
-    start: str
-    end: str
-    output: str
-
-
-@dataclass
 class Configs:
     env: ConfigEnv
     qlib: ConfigQlib
     tracking: ConfigTracking
     data: ConfigData
+    backtest: ConfigBacktest
     model: ConfigModel
-    prediction: ConfigPrediction
 
 
 configs: Configs | None = None
@@ -109,6 +109,6 @@ def get_configs() -> Configs:
         tracking=ConfigTracking(**data["tracking"]),
         data=ConfigData(**data_config),
         model=ConfigModel(**data["model"]),
-        prediction=ConfigPrediction(**data["prediction"]),
+        backtest=ConfigBacktest(**data["backtest"]),
     )
     return configs

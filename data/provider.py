@@ -26,6 +26,28 @@ def calendar() -> pd.DatetimeIndex:
     return pd.DatetimeIndex(D.calendar(freq=configs.data.freq))
 
 
+def trade_calendar() -> pd.Series:
+    """
+    read us trade calendar from the local trade_calendar.csv file
+    """
+    dates = pd.read_csv("trade_calendar.csv", dtype={"cal_date": "string"})["cal_date"]
+    return (
+        pd.to_datetime(dates, format="%Y%m%d")
+        .drop_duplicates()
+        .sort_values()
+        .reset_index(drop=True)
+    )
+
+
+def last_n_days(n: int) -> pd.DatetimeIndex:
+    if n <= 0:
+        raise ValueError("invalid n days, n should be larger than 1")
+    days = calendar()
+    if len(days) < n:
+        raise ValueError("n is larger than the data size")
+    return days[-n:]
+
+
 def trading_days(start: str, end: str) -> pd.DatetimeIndex:
     start_ts, end_ts = pd.Timestamp(start), pd.Timestamp(end)
     days = calendar()

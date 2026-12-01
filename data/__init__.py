@@ -6,7 +6,7 @@ from .dataset import (
     feature_frame,
     make_handler,
 )
-from .provider import calendar, initialize, trading_days
+from .provider import calendar, initialize, last_n_days, trade_calendar, trading_days
 
 __all__ = [
     "T5_LABEL",
@@ -16,6 +16,8 @@ __all__ = [
     "calendar",
     "feature_frame",
     "initialize",
+    "last_n_days",
     "make_handler",
+    "trade_calendar",
     "trading_days",
 ]

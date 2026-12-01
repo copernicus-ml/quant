@@ -19,10 +19,6 @@ from data import (
 
 from .records import load_training
 
-TOP_K = 3  # buy top k stocks
-ENTRY_OFFSET = 1
-EXIT_OFFSET = 6
-HOLDING_DAYS = EXIT_OFFSET - ENTRY_OFFSET
 TRADING_DAYS_PER_YEAR = 252  # approx
 
 
@@ -33,13 +29,19 @@ def run_evaluate(
         raise ValueError("invalid initial cash or transaction cost")
     configs = get_configs()
     test_start, test_end = configs.data.segments["test"]
+    backtest_cfg = configs.backtest
+    entry_offset, exit_offset, top_k = (
+        backtest_cfg.entry_offset,
+        backtest_cfg.exit_offset,
+        backtest_cfg.top_k,
+    )
     initialize()
 
     # load trained record
     experiment = configs.tracking.experiment
     model, metadata = load_training(experiment, run_id)
     spec = cast(FeatureSpec, metadata["feature_spec"])
-    if spec.label != T5_LABEL or spec.label_end_offset != EXIT_OFFSET:
+    if spec.label != T5_LABEL or spec.label_end_offset != exit_offset:
         raise ValueError("this backtest requires the T+1 open to T+6 open label")
     if configs.data.freq != "day":
         raise ValueError("this backtest requires daily data")
@@ -57,16 +59,16 @@ def run_evaluate(
     last_valid_label_index = valid_index + spec.label_end_offset
     if last_valid_label_index >= len(all_days):
         raise ValueError("calendar does not cover the last validation label")
-    curoff = min(end, pd.Timestamp(configs.data.as_of), all_days[-1])
-    days = all_days[(all_days >= start) & (all_days <= curoff)]
-    if len(days) <= EXIT_OFFSET:
+    cutoff = min(end, pd.Timestamp(configs.data.as_of), all_days[-1])
+    days = all_days[(all_days >= start) & (all_days <= cutoff)]
+    if len(days) <= exit_offset:
         raise ValueError("test window has no signal with a complete holding period")
     if days[0] <= all_days[last_valid_label_index]:  # validate start date
         raise ValueError("first test signal must be after the last validation date")
 
     # build dataset
     signal_start = days[0].date().isoformat()
-    signal_end = days[-EXIT_OFFSET - 1].date().isoformat()
+    signal_end = days[-exit_offset - 1].date().isoformat()
     date_end = days[-1].date().isoformat()
     dataset = DatasetH(
         handler=make_handler(spec, signal_start, date_end, training=False),
@@ -92,6 +94,7 @@ def run_evaluate(
         scores, days, initial_cash=initial_cash, buy_cost=buy_cost, sell_cost=sell_cost
     )
     ending_nav = float(report["nav"].iloc[-1])
+
     summary = {
         "mean_ic": float(ic.mean()),
         "mean_rank_ic": float(rank_ic.mean()),
@@ -103,15 +106,17 @@ def run_evaluate(
         "max_drawdown": float(report["drawdown"].min()),
         "total_transaction_cost": float(report["transaction_cost"].sum()),
     }
+
     result = {
+        "experiment": experiment,
         "training_run_id": run_id,
         "requested_test_segment": (test_start, test_end),
         "signal_segment": (signal_start, signal_end),
-        "backtest_segment": (days[ENTRY_OFFSET].date().isoformat(), date_end),
+        "backtest_segment": (days[entry_offset].date().isoformat(), date_end),
         "strategy": {
-            "top_k": TOP_K,
-            "entry_offset": ENTRY_OFFSET,
-            "exit_offset": EXIT_OFFSET,
+            "top_k": top_k,
+            "entry_offset": entry_offset,
+            "exit_offset": exit_offset,
             "initial_cash": initial_cash,
             "buy_cost": buy_cost,
             "sell_cost": sell_cost,
@@ -141,19 +146,27 @@ def _backtest(
     buy_cost: float,
     sell_cost: float,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    configs = get_configs()
+    backtest_cfg = configs.backtest
+    entry_offset, exit_offset, top_k = (
+        backtest_cfg.entry_offset,
+        backtest_cfg.exit_offset,
+        backtest_cfg.top_k,
+    )
+    holding_days = exit_offset - entry_offset
     selected = {
-        date: group.droplevel("datetime").nlargest(TOP_K)
+        date: group.droplevel("datetime").nlargest(top_k)
         for date, group in scores.sort_index().groupby(level="datetime")
     }
 
     entries = {}
     symbols = set()  # get selected symbols
-    for i, signal_date in enumerate(days[:-EXIT_OFFSET]):
+    for i, signal_date in enumerate(days[:-exit_offset]):
         picks = selected.get(signal_date)
-        if picks is None or len(picks) < TOP_K:
-            raise ValueError(f"fewer than {TOP_K} scores on {signal_date.date()}")
-        entry_date = days[i + ENTRY_OFFSET]
-        exit_date = days[i + EXIT_OFFSET]
+        if picks is None or len(picks) < top_k:
+            raise ValueError(f"fewer than {top_k} scores on {signal_date.date()}")
+        entry_date = days[i + entry_offset]
+        exit_date = days[i + exit_offset]
         entries[entry_date] = (signal_date, exit_date, picks)
         symbols.update(picks.index)
 
@@ -163,7 +176,7 @@ def _backtest(
         D.features(
             instruments,
             ["$open"],
-            start_time=days[ENTRY_OFFSET].date().isoformat(),
+            start_time=days[entry_offset].date().isoformat(),
             end_time=days[-1].date().isoformat(),
             freq="day",
         )["$open"]
@@ -176,7 +189,7 @@ def _backtest(
     positions: dict[pd.Timestamp, tuple[pd.Timestamp, pd.Series]] = {}
     daily_rows = []
     trades = []
-    for date in days[ENTRY_OFFSET:]:
+    for date in days[entry_offset:]:
         day_cost = 0.0
         expiring = positions.pop(date, None)
 
@@ -200,11 +213,11 @@ def _backtest(
         if entry is not None:
             signal_date, exit_date, picks = entry
             equity = cash + market_value
-            budget = min(cash, equity / HOLDING_DAYS)
+            budget = min(cash, equity / holding_days)
             if budget > 0:
                 prices = _open_prices(opens, date, picks.index)
                 notional = budget / (1 + buy_cost)
-                shares = (notional / TOP_K) / prices
+                shares = (notional / top_k) / prices
                 fee = notional * buy_cost
 
                 cash -= budget

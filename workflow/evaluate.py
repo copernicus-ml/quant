@@ -23,7 +23,7 @@ TRADING_DAYS_PER_YEAR = 252  # approx
 
 
 def run_evaluate(
-    run_id: str, *, initial_cash: float = 1_000.0, buy_cost: float, sell_cost: float
+    run_id: str, *, initial_cash: float = 10_000.0, buy_cost: float, sell_cost: float
 ) -> dict:
     if not initial_cash > 0 or not (0 <= buy_cost < 1 and 0 <= sell_cost < 1):
         raise ValueError("invalid initial cash or transaction cost")
@@ -107,11 +107,18 @@ def run_evaluate(
         "total_transaction_cost": float(report["transaction_cost"].sum()),
     }
 
+    effective_segments = metadata["effective_segments"]
+    train_start, train_end = effective_segments["train"]
+    valid_start, valid_end = effective_segments["valid"]
+
     result = {
         "experiment": experiment,
         "training_run_id": run_id,
-        "requested_test_segment": (test_start, test_end),
-        "signal_segment": (signal_start, signal_end),
+        "train_segment": (train_start.date().isoformat(), train_end.date().isoformat()),
+        "validate_segment": (
+            valid_start.date().isoformat(),
+            valid_end.date().isoformat(),
+        ),
         "backtest_segment": (days[entry_offset].date().isoformat(), date_end),
         "strategy": {
             "top_k": top_k,

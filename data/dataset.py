@@ -81,9 +81,9 @@ def build_train_dataset():
         if len(days) <= offset:
             raise ValueError(f"{name} size is not enough for building dataset")
         segments[name] = (
-            str(days[0]),
+            days[0],
             # exclude days with future label
-            str(days[-offset - 1]),
+            days[-offset - 1],
         )
 
     handler = make_handler(

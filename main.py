@@ -10,7 +10,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--mode",
-        choices=("train", "evaluate", "predict"),
+        choices=("train", "evaluate", "predict", "update"),
         default="train",
         help="run mode, train, evaluate, or predict",
     )
@@ -28,4 +28,7 @@ if __name__ == "__main__":
     elif mode == "evaluate":
         run_evaluate(run_id, buy_cost=0, sell_cost=0)
     elif mode == "predict":
+        run_predict(run_id)
+    elif mode == "update":
+        run_evaluate(run_id, buy_cost=0, sell_cost=0)
         run_predict(run_id)

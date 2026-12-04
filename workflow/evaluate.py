@@ -89,7 +89,9 @@ def run_evaluate(
 
     # calculate ic and rank_ic
     ic, rank_ic = calc_ic(pairs["score"], pairs["label"])
-    signal_metrics = pd.concat([ic.rename("ic"), rank_ic.rename("rack_ic")], axis=1)
+    signal_metrics = pd.concat(
+        [ic.rename("ic"), rank_ic.rename("rank_ic")], axis=1
+    ).rename_axis("date")
     report, trades = _backtest(
         scores, days, initial_cash=initial_cash, buy_cost=buy_cost, sell_cost=sell_cost
     )
@@ -238,10 +240,10 @@ def _backtest(
         daily_rows.append(
             {
                 "date": date,
-                "cash": cash,
-                "market_value": market_value,
-                "equity": cash + market_value,
-                "transaction_cost": day_cost,
+                "cash": round(cash, 2),
+                "market_value": round(market_value, 2),
+                "equity": round(cash + market_value, 2),
+                "transaction_cost": round(day_cost, 2),
             }
         )
     report = pd.DataFrame(daily_rows).set_index("date")
@@ -286,7 +288,7 @@ def _trade_rows(
                 "side": side,
                 "quantity": quantity,
                 "price": price,
-                "notional": notional,
+                "notional": round(notional, 2),
                 "cost": notional * fee_rate,
             }
         )
